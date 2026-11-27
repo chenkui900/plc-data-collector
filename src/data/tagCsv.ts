@@ -73,9 +73,11 @@ function resolveDataType(dataTypeRaw: string, byteOrderRaw: string) {
   if (!dataTypeRaw) return parseCombinedValue(toCombinedValue('int16', byteOrderRaw || 'AB'))
   if (dataTypeRaw.includes(':')) return parseCombinedValue(dataTypeRaw)
   const pretty = [
-    { test: /布尔/, value: 'bool:AB' },
+    { test: /布尔|BOOL|BOOLEAN/i, value: 'bool:AB' },
     { test: /16位有符号/, value: 'int16:AB' },
     { test: /16位无符号/, value: 'uint16:AB' },
+    { test: /8位有符号/, value: 'int16:AB' },
+    { test: /8位无符号/, value: 'uint16:AB' },
     { test: /32位有符号.*小端/, value: 'int32:DCBA' },
     { test: /32位有符号/, value: 'int32:ABCD' },
     { test: /32位无符号.*小端/, value: 'uint32:DCBA' },
@@ -88,7 +90,19 @@ function resolveDataType(dataTypeRaw: string, byteOrderRaw: string) {
     { test: /32位浮点/, value: 'float32:ABCD' },
     { test: /64位浮点.*小端/, value: 'float64:DCBA' },
     { test: /64位浮点/, value: 'float64:ABCD' },
-    { test: /字符串/, value: 'string:ABCD' },
+    { test: /字符串|STRING|短字符串/i, value: 'string:ABCD' },
+    // PLC 通用英文写法：REAL / INT / DINT / LREAL ...（长前缀优先，避免 LREAL 被 REAL 截获）
+    { test: /^\s*LREAL/i, value: 'float64:ABCD' },
+    { test: /^\s*REAL|^\s*(FLOAT|SINGLE)\b/i, value: 'float32:ABCD' },
+    { test: /^\s*ULINT/i, value: 'uint64:ABCD' },
+    { test: /^\s*LINT/i, value: 'int64:ABCD' },
+    { test: /^\s*UDINT/i, value: 'uint32:ABCD' },
+    { test: /^\s*DINT/i, value: 'int32:ABCD' },
+    { test: /^\s*UINT|^\s*WORD/i, value: 'uint16:AB' },
+    { test: /^\s*USINT|^\s*BYTE/i, value: 'uint16:AB' },
+    { test: /^\s*INT|^\s*SINT|^\s*整数|^\s*整型/i, value: 'int16:AB' },
+    { test: /^\s*DWORD|^\s*UDINT/i, value: 'uint32:ABCD' },
+    { test: /实数|浮点/i, value: 'float32:ABCD' },
   ]
   const hit = pretty.find((item) => item.test.test(dataTypeRaw))
   if (hit) return parseCombinedValue(hit.value)

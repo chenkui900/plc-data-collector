@@ -121,8 +121,13 @@ export default function DeviceFormModal({ open, device, onCancel, onSave }: Prop
 
         <Row gutter={16}>
           <Col span={12}>
-            <Form.Item name="pollInterval" label="轮询间隔 (ms)">
-              <InputNumber min={100} max={60000} style={{ width: '100%' }} />
+            <Form.Item name="pollInterval" label="同步时间">
+              <Select
+                options={[100, 200, 500, 1000, 2000, 5000, 10000].map((v) => ({
+                  value: v,
+                  label: `${v} ms`,
+                }))}
+              />
             </Form.Item>
           </Col>
           <Col span={12}>

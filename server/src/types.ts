@@ -23,6 +23,8 @@ export type ProtocolType =
 
 export type DataType =
   | 'bool'
+  | 'int8'
+  | 'uint8'
   | 'int16'
   | 'uint16'
   | 'int32'
@@ -32,6 +34,7 @@ export type DataType =
   | 'float32'
   | 'float64'
   | 'string'
+  | 'short_string'
   | 'byte'
   | 'word'
   | 'dword'
@@ -125,6 +128,7 @@ export interface PushChannel {
   method?: 'POST' | 'PUT'
   contentType?: string
   headers?: string
+  dbType?: 'mysql' | 'tdengine'
   dbHost?: string
   dbPort?: number
   database?: string
@@ -164,3 +168,33 @@ export type RealtimeMessage =
   | { type: 'push'; data: PushChannel }
   | { type: 'log'; data: LogEntry }
   | { type: 'settings'; data: AppSettings }
+
+/** 数据类型别名：兼容 BOOL / REAL / INT 等 PLC 通用写法与中英文名称 */
+const DATA_TYPE_ALIASES: Record<string, DataType> = {
+  bool: 'bool', boolean: 'bool', bit: 'bool', coil: 'bool',
+  布尔: 'bool', 布尔型: 'bool', 位: 'bool', 开关量: 'bool', 开关: 'bool',
+  // 8 位（服务端按 16 位处理）
+  sint: 'int16', int8: 'int16',
+  usint: 'uint16', uint8: 'uint16',
+  int: 'int16', integer: 'int16', short: 'int16', int16: 'int16',
+  整数: 'int16', 整型: 'int16', 短整型: 'int16',
+  uint: 'uint16', ushort: 'uint16', uint16: 'uint16', word: 'word',
+  无符号整数: 'uint16', 字: 'uint16',
+  dint: 'int32', int32: 'int32', long: 'int32', 长整型: 'int32', 双整型: 'int32',
+  udint: 'uint32', uint32: 'uint32', dword: 'dword', 双字: 'uint32',
+  lint: 'int64', int64: 'int64', ulint: 'uint64', uint64: 'uint64',
+  real: 'float32', float: 'float32', float32: 'float32', single: 'float32',
+  实数: 'float32', 浮点: 'float32', 浮点数: 'float32', 单精度: 'float32',
+  lreal: 'float64', double: 'float64', float64: 'float64', 双精度: 'float64',
+  string: 'string', str: 'string', 字符串: 'string',
+  shortstring: 'string', 短字符串: 'string',
+  byte: 'byte', 字节: 'byte',
+}
+
+/** 归一化数据类型，无法识别时原样返回（交由各驱动按默认类型处理） */
+export function normalizeDataType(input?: string): DataType {
+  const raw = String(input ?? '').trim()
+  if (!raw) return 'int16'
+  const key = raw.toLowerCase().replace(/[\s_-]/g, '')
+  return DATA_TYPE_ALIASES[key] ?? DATA_TYPE_ALIASES[raw] ?? (raw as DataType)
+}

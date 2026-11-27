@@ -66,7 +66,7 @@ export default function Tags() {
   })
 
   const filteredTags = useMemo(() => {
-    return tags.filter((t) => {
+    const list = tags.filter((t) => {
       if (filterDevice && t.deviceId !== filterDevice) return false
       if (searchText) {
         const s = searchText.toLowerCase()
@@ -77,6 +77,12 @@ export default function Tags() {
         )
       }
       return true
+    })
+    // 同一设备的点位排在一起（设备名升序，设备内按点位名称升序）
+    return [...list].sort((a, b) => {
+      const d = a.deviceName.localeCompare(b.deviceName, 'zh-CN')
+      if (d !== 0) return d
+      return a.name.localeCompare(b.name, 'zh-CN')
     })
   }, [tags, filterDevice, searchText])
 
@@ -153,6 +159,7 @@ export default function Tags() {
       title: '点位名称',
       dataIndex: 'name',
       key: 'name',
+      width: 220,
       ellipsis: true,
       render: (name: string) => (
         <Text strong>{name}</Text>
@@ -163,15 +170,17 @@ export default function Tags() {
       title: '功能码',
       dataIndex: 'functionCode',
       key: 'functionCode',
-      width: 110,
+      width: 80,
       render: (v?: string) => v ? <Tag color="cyan">{v}</Tag> : '-',
     },
     {
       title: '地址',
       dataIndex: 'address',
       key: 'address',
-      width: 150,
-      render: (v: string) => <Text className="mono-text">{v}</Text>,
+      width: 300,
+      render: (v: string) => (
+        <Text className="mono-text" style={{ wordBreak: 'break-all', whiteSpace: 'normal' }}>{v}</Text>
+      ),
     },
     {
       title: '类型',
@@ -214,46 +223,47 @@ export default function Tags() {
     {
       title: '操作',
       key: 'action',
-      width: 180,
+      width: 130,
       render: (_: unknown, record: TagType) => (
-        <Space size={8}>
-          {record.accessMode !== 'read' && (
+        // 整个操作区阻止冒泡：点写入/编辑/删除（含删除确认框）都不会触发行点击打开编辑框
+        <div className="row-actions" onClick={(e) => e.stopPropagation()}>
+          <Space size={8}>
+            {record.accessMode !== 'read' && (
+              <Button
+                type="link"
+                className="action-link"
+                icon={<EditOutlined />}
+                onClick={() => {
+                  setWriteTag(record)
+                  setWriteValue(record.currentValue === undefined || record.currentValue === null ? '' : String(record.currentValue))
+                }}
+              >
+                写入
+              </Button>
+            )}
             <Button
               type="link"
               className="action-link"
-              icon={<EditOutlined />}
-              onClick={(e) => {
-                e.stopPropagation()
-                setWriteTag(record)
-                setWriteValue(record.currentValue === undefined || record.currentValue === null ? '' : String(record.currentValue))
+              onClick={() => {
+                setEditingTag(record)
+                setFormOpen(true)
               }}
             >
-              写入
+              编辑
             </Button>
-          )}
-          <Button
-            type="link"
-            className="action-link"
-            onClick={(e) => {
-              e.stopPropagation()
-              setEditingTag(record)
-              setFormOpen(true)
-            }}
-          >
-            编辑
-          </Button>
-          <Popconfirm title="确定删除该点位？" onConfirm={async () => {
-            try {
-              await api.tags.remove(record.id)
-              message.success('已删除')
-              await load()
-            } catch (error) {
-              message.error((error as Error).message)
-            }
-          }}>
-            <Button type="link" danger className="action-link" onClick={(e) => e.stopPropagation()}>删除</Button>
-          </Popconfirm>
-        </Space>
+            <Popconfirm title="确定删除该点位？" onConfirm={async () => {
+              try {
+                await api.tags.remove(record.id)
+                message.success('已删除')
+                await load()
+              } catch (error) {
+                message.error((error as Error).message)
+              }
+            }}>
+              <Button type="link" danger className="action-link">删除</Button>
+            </Popconfirm>
+          </Space>
+        </div>
       ),
     },
   ]
@@ -314,9 +324,20 @@ export default function Tags() {
             dataSource={filteredTags}
             columns={columns}
             rowKey="id"
-            pagination={false}
+            pagination={{
+              pageSize: 50,
+              showSizeChanger: true,
+              showQuickJumper: true,
+              pageSizeOptions: [20, 50, 100, 500],
+              showTotal: (total, range) => `共 ${total} 条（当前 ${range[0]}-${range[1]}）`,
+            }}
             onRow={(record) => ({
-              onClick: () => { setEditingTag(record); setFormOpen(true) },
+              onClick: (e) => {
+                // 操作列（写入/编辑/删除/启用开关）内的点击不打开编辑框
+                if ((e.target as HTMLElement).closest('.row-actions, .ant-switch, .ant-popover')) return
+                setEditingTag(record)
+                setFormOpen(true)
+              },
               style: { cursor: 'pointer' },
             })}
           />

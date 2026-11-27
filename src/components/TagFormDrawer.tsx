@@ -39,7 +39,6 @@ function splitAddress(address?: string, functionCode?: string) {
 export default function TagFormDrawer({ open, tag, devices, onClose, onSave }: Props) {
   const [form] = Form.useForm()
   const deviceId = Form.useWatch('deviceId', form)
-  const functionCode = Form.useWatch('functionCode', form) as string | undefined
 
   const selectedDevice = useMemo(
     () => devices.find((d) => d.id === deviceId),
@@ -54,25 +53,17 @@ export default function TagFormDrawer({ open, tag, devices, onClose, onSave }: P
   const functionCodeLabel = protocolConfig?.functionCodeLabel ?? '寄存器类型'
   const functionCodeOptions = protocolConfig?.functionCodes ?? modbusFunctionCodes
   const showFunctionCode = !selectedDevice || (protocolConfig?.functionCodes?.length ?? 0) > 0
-  const coilLike = functionCode === '01' || functionCode === '02'
 
+  // 协议支持的数据类型全量展示：布尔(BOOL)、整数(INT)、浮点(REAL) 等均可直接选择，
+  // 不再按功能码隐藏布尔，避免 S7 / 三菱 / FINS 等设备无法配置 BOOL 点位
   const dataTypeSelectOptions = useMemo(() => {
-  const supported = new Set(
-    protocolConfig?.supportedDataTypes ?? combinedDataTypes.map((item) => item.dataType)
-  )
-  // 是否属于“线圈/寄存器”模型（如 Modbus、S7 区、三菱软元件等）
-  const hasCoilConcept = (protocolConfig?.functionCodes?.length ?? 0) > 0
-
-  return combinedDataTypes
-    .filter((item) => supported.has(item.dataType))
-    .filter((item) => {
-      // 没有线圈概念的协议（如 EtherNet/IP、OPC UA、MQTT），不做 bool 过滤
-      if (!hasCoilConcept) return true
-      // 有线圈概念的协议，保留原有逻辑
-      return coilLike ? item.dataType === 'bool' : item.dataType !== 'bool'
-    })
-    .map((item) => ({ value: item.value, label: item.label }))
-    }, [protocolConfig, coilLike])
+    const supported = new Set(
+      protocolConfig?.supportedDataTypes ?? combinedDataTypes.map((item) => item.dataType)
+    )
+    return combinedDataTypes
+      .filter((item) => supported.has(item.dataType))
+      .map((item) => ({ value: item.value, label: item.label }))
+  }, [protocolConfig])
 
   const handleFunctionCodeChange = (code: string) => {
     const option = functionCodeOptions.find((item) => item.value === code)

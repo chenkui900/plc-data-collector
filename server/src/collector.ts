@@ -1,6 +1,7 @@
-import { addLog, getStore, nowText, saveStore, touchDevice } from './store.ts'
+import { addLog, getStore, nowText, saveDevice, saveTag, touchDevice } from './store.ts'
 import { broadcast } from './bus.ts'
 import { createDriver } from './protocols/index.ts'
+import { notifyIfTrigger } from './pusher.ts'
 import type { Device, Tag } from './types.ts'
 
 const drivers = new Map<string, ReturnType<typeof createDriver>>
@@ -10,8 +11,6 @@ const polling = new Set<string>()
 const queue: string[] = []
 const queued = new Set<string>()
 let inFlight = 0
-let dirty = false
-let persistTimer: NodeJS.Timeout | null = null
 
 function emitLog(level: 'debug' | 'info' | 'warn' | 'error', source: string, message: string, extra?: { deviceId?: string; tagId?: string }) {
   const settings = getStore().settings
@@ -30,24 +29,14 @@ function throttleError(key: string, ms = 15000) {
   return true
 }
 
-function schedulePersist() {
-  dirty = true
-  if (persistTimer) return
-  persistTimer = setTimeout(() => {
-    persistTimer = null
-    if (!dirty) return
-    dirty = false
-    saveStore()
-  }, 800)
-}
-
 function setDeviceStatus(device: Device, status: Device['status']) {
   const changed = device.status !== status
   device.status = status
   if (status === 'online') touchDevice(device, true)
   else device.updatedAt = nowText()
   if (!changed && status !== 'online') return
-  schedulePersist()
+  // 只保存该设备这一行，避免每次状态翻转触发全量重写
+  saveDevice(device)
   broadcast({ type: 'device', data: { ...device } })
 }
 
@@ -85,10 +74,13 @@ async function pollDevice(deviceId: string) {
 
     const tags = store.tags.filter((item) => item.deviceId === device.id && item.enabled)
 
-    let driver = drivers.get(device.id)
+    // OPC UA 设备按端点共享驱动/会话：同端点多设备复用一个 OPC UA 会话，
+    // 避免触发服务器（如 KEPServer）的最大会话数限制
+    const dKey = device.protocol === 'opc-ua' ? `opcua:${device.host}:${device.port}` : device.id
+    let driver = drivers.get(dKey)
     if (!driver) {
       driver = createDriver(device)
-      drivers.set(device.id, driver)
+      drivers.set(dKey, driver)
     }
 
     try {
@@ -97,25 +89,64 @@ async function pollDevice(deviceId: string) {
       let changed = false
       let allFailed = tags.length > 0
 
-      for (const tag of tags) {
+      // 支持批量读取的驱动（如 OPC UA）：整设备一次批量请求，逐点比对只广播变化项
+      const batchRead = (driver as unknown as { readTags?: (tags: Tag[]) => Promise<Array<string | number | boolean>> }).readTags?.bind(driver)
+      if (batchRead && tags.length > 1) {
         try {
-          const value = await driver.readTag(tag)
-          tag.currentValue = value
-          tag.quality = 'good'
-          tag.lastUpdate = nowText()
+          const values = await batchRead(tags)
+          values.forEach((value, idx) => {
+            const tag = tags[idx]
+            if (!tag) return
+            const isChanged = tag.currentValue !== value || tag.quality !== 'good'
+            const prevValue = tag.currentValue
+            tag.currentValue = value
+            if (isChanged) notifyIfTrigger(tag, prevValue)
+            tag.quality = 'good'
+            if (isChanged) {
+              tag.lastUpdate = nowText()
+              broadcast({ type: 'tag', data: { ...tag } })
+            }
+          })
           changed = true
           allFailed = false
-          broadcast({ type: 'tag', data: { ...tag } })
         } catch (error) {
-          tag.quality = 'bad'
-          tag.lastUpdate = nowText()
-          changed = true
-          broadcast({ type: 'tag', data: { ...tag } })
-          if (throttleError(`tag-${tag.id}`)) {
-            emitLog('warn', 'Poll', `点位 [${tag.name}] 读取失败: ${(error as Error).message}`, {
-              deviceId: device.id,
-              tagId: tag.id,
-            })
+          // 批量整体失败：全部标记 bad，视为本轮失败（保留连接，下一轮重试）
+          for (const tag of tags) {
+            tag.quality = 'bad'
+            tag.lastUpdate = nowText()
+            changed = true
+            broadcast({ type: 'tag', data: { ...tag } })
+          }
+          if (throttleError(`dev-${device.id}`)) {
+            emitLog('warn', 'Poll', `设备 [${device.name}] 批量读取失败: ${(error as Error).message}`, { deviceId: device.id })
+          }
+        }
+      } else {
+        for (const tag of tags) {
+          try {
+            const value = await driver.readTag(tag)
+            const isChanged = tag.currentValue !== value || tag.quality !== 'good'
+            const prevValue = tag.currentValue
+            tag.currentValue = value
+            if (isChanged) notifyIfTrigger(tag, prevValue)
+            tag.quality = 'good'
+            if (isChanged) {
+              tag.lastUpdate = nowText()
+              broadcast({ type: 'tag', data: { ...tag } })
+            }
+            changed = true
+            allFailed = false
+          } catch (error) {
+            tag.quality = 'bad'
+            tag.lastUpdate = nowText()
+            changed = true
+            broadcast({ type: 'tag', data: { ...tag } })
+            if (throttleError(`tag-${tag.id}`)) {
+              emitLog('warn', 'Poll', `点位 [${tag.name}] 读取失败: ${(error as Error).message}`, {
+                deviceId: device.id,
+                tagId: tag.id,
+              })
+            }
           }
         }
       }
@@ -125,7 +156,7 @@ async function pollDevice(deviceId: string) {
       if (allFailed) {
         setDeviceStatus(device, 'offline')
         await driver.close().catch(() => undefined)
-        drivers.delete(device.id)
+        drivers.delete(dKey)
         if (throttleError(`dev-${device.id}`)) {
           emitLog('error', 'Collector', `设备 [${device.name}] 全部点位读取失败，已重置连接`, { deviceId: device.id })
         }
@@ -133,7 +164,7 @@ async function pollDevice(deviceId: string) {
     } catch (error) {
       setDeviceStatus(device, 'offline')
       await driver.close().catch(() => undefined)
-      drivers.delete(device.id)
+      drivers.delete(dKey)
       if (throttleError(`dev-${device.id}`)) {
         emitLog('error', 'Collector', `设备 [${device.name}] 连接失败: ${(error as Error).message}`, { deviceId: device.id })
       }
@@ -147,7 +178,7 @@ function schedule(device: Device) {
   stopOne(device.id)
   if (!device.enabled) return
   const settings = getStore().settings
-  const interval = Math.max(200, device.pollInterval || settings.globalPollInterval || 1000)
+  const interval = Math.max(50, device.pollInterval || settings.globalPollInterval || 1000)
   const reconnect = Math.max(1000, settings.reconnectInterval || 5000)
 
   const tick = () => {
@@ -190,10 +221,11 @@ export async function writeTagValue(tagId: string, value: string | number | bool
   const device = store.devices.find((item) => item.id === tag.deviceId)
   if (!device) throw new Error('所属设备不存在')
 
-  let driver = drivers.get(device.id)
+  const dKey = device.protocol === 'opc-ua' ? `opcua:${device.host}:${device.port}` : device.id
+  let driver = drivers.get(dKey)
   if (!driver) {
     driver = createDriver(device)
-    drivers.set(device.id, driver)
+    drivers.set(dKey, driver)
   }
   await driver.connect()
   await driver.writeTag(tag, value)
@@ -201,7 +233,8 @@ export async function writeTagValue(tagId: string, value: string | number | bool
   tag.quality = 'good'
   tag.lastUpdate = nowText()
   touchDevice(device, true)
-  saveStore()
+  saveTag(tag)
+  saveDevice(device)
   broadcast({ type: 'tag', data: { ...tag } })
   emitLog('info', 'Write', `点位 [${tag.name}] 写入 ${String(value)}`, { deviceId: device.id, tagId: tag.id })
   return tag

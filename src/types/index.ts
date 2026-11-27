@@ -25,6 +25,8 @@ export type ProtocolType =
 /** 数据类型 */
 export type DataType =
   | 'bool'
+  | 'int8'
+  | 'uint8'
   | 'int16'
   | 'uint16'
   | 'int32'
@@ -34,6 +36,7 @@ export type DataType =
   | 'float32'
   | 'float64'
   | 'string'
+  | 'short_string'
   | 'byte'
   | 'word'
   | 'dword'

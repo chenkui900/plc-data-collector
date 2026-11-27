@@ -11,8 +11,9 @@ if (!existsSync(dataDir)) mkdirSync(dataDir, { recursive: true })
 
 const dbPath = resolve(dataDir, 'plc.db')
 const db = new DatabaseSync(dbPath)
-db.exec('PRAGMA journal_mode = DELETE')
-db.exec('PRAGMA synchronous = FULL')
+// WAL + NORMAL：写入不再每次 fsync 全量日志，大批量重写与高频单行更新都显著提速
+db.exec('PRAGMA journal_mode = WAL')
+db.exec('PRAGMA synchronous = NORMAL')
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS devices (
@@ -213,6 +214,30 @@ function doSave() {
 function saveSettings(settings: AppSettings) {
   db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
     .run('app', JSON.stringify(settings))
+}
+
+/* ===== 增量保存：单条变更只写一行，避免全量重写阻塞事件循环 ===== */
+
+export function saveTag(tag: Tag) {
+  db.prepare(`INSERT INTO tags (id, deviceId, data, updatedAt) VALUES (?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET deviceId = excluded.deviceId, data = excluded.data, updatedAt = excluded.updatedAt`)
+    .run(tag.id, tag.deviceId, JSON.stringify(tag), nowText())
+}
+
+export function deleteTag(id: string) {
+  db.prepare('DELETE FROM tags WHERE id = ?').run(id)
+}
+
+export function saveDevice(device: Device) {
+  db.prepare(`INSERT INTO devices (id, data, updatedAt) VALUES (?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET data = excluded.data, updatedAt = excluded.updatedAt`)
+    .run(device.id, JSON.stringify(device), nowText())
+}
+
+export function savePush(channel: PushChannel) {
+  db.prepare(`INSERT INTO push_channels (id, data, updatedAt) VALUES (?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET data = excluded.data, updatedAt = excluded.updatedAt`)
+    .run(channel.id, JSON.stringify(channel), nowText())
 }
 
 export function addLog(input: Omit<LogEntry, 'id' | 'time'>): LogEntry {

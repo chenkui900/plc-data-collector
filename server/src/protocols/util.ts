@@ -15,6 +15,8 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, label: string) {
 export function registerCount(dataType: DataType) {
   switch (dataType) {
     case 'bool':
+    case 'int8':
+    case 'uint8':
     case 'byte':
     case 'int16':
     case 'uint16':
@@ -30,6 +32,7 @@ export function registerCount(dataType: DataType) {
     case 'float64':
       return 4
     case 'string':
+    case 'short_string':
       return 8
     default:
       return 1
@@ -84,6 +87,10 @@ export function decodeBytes(buf: Buffer, dataType: DataType, order: ByteOrder, l
   switch (dataType) {
     case 'bool':
       return le ? ordered.readUInt16LE(0) !== 0 : ordered.readUInt16BE(0) !== 0
+    case 'int8':
+      return ordered.readInt8(0)
+    case 'uint8':
+      return ordered.readUInt8(0)
     case 'int16':
       return le ? ordered.readInt16LE(0) : ordered.readInt16BE(0)
     case 'uint16':
@@ -104,6 +111,7 @@ export function decodeBytes(buf: Buffer, dataType: DataType, order: ByteOrder, l
     case 'float64':
       return le ? ordered.readDoubleLE(0) : ordered.readDoubleBE(0)
     case 'string':
+    case 'short_string':
       return ordered.toString('utf8').replace(/\0+$/g, '')
     default:
       return le ? ordered.readUInt16LE(0) : ordered.readUInt16BE(0)
@@ -135,6 +143,12 @@ export function encodeBytes(
       else buf.writeUInt16BE(flag, 0)
       break
     }
+    case 'int8':
+      buf.writeInt8(Math.trunc(numeric) || 0, 0)
+      break
+    case 'uint8':
+      buf.writeUInt8((Math.trunc(numeric) || 0) & 0xff, 0)
+      break
     case 'int16':
       if (le) buf.writeInt16LE(Math.trunc(numeric), 0)
       else buf.writeInt16BE(Math.trunc(numeric), 0)
@@ -171,6 +185,7 @@ export function encodeBytes(
       else buf.writeDoubleBE(numeric, 0)
       break
     case 'string':
+    case 'short_string':
       Buffer.from(String(value), 'utf8').copy(buf)
       break
     default:

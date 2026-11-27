@@ -10,16 +10,21 @@ import { syncCollector, stopCollector, testDevice, writeTagValue } from './colle
 import { syncPusher, stopPusher } from './pusher.ts'
 import {
   addLog,
+  deleteTag,
   getStore,
   loadStore,
   nextId,
   nowText,
   pruneColdData,
   refreshTagCounts,
+  saveDevice,
+  savePush,
   saveStore,
+  saveTag,
   touchDevice,
 } from './store.ts'
 import type { AppSettings, Device, PushChannel, Tag } from './types.ts'
+import { normalizeDataType } from './types.ts'
 
 import { spawn } from 'node:child_process'
 
@@ -158,7 +163,7 @@ app.post('/api/devices', (req, res) => {
     lastActiveAt: nowText(),
   }
   getStore().devices.push(device)
-  saveStore()
+  saveDevice(device)
   const log = addLog({ level: 'info', source: 'Device', message: `添加设备 [${device.name}]`, deviceId: device.id })
   broadcast({ type: 'log', data: log })
   broadcast({ type: 'device', data: device })
@@ -174,7 +179,7 @@ app.put('/api/devices/:id', (req, res) => {
   if (typeof device.pollInterval !== 'number') device.pollInterval = getStore().settings.globalPollInterval
   if (typeof device.timeout !== 'number') device.timeout = 3000
   touchDevice(device)
-  saveStore()
+  saveDevice(device)
   broadcast({ type: 'device', data: device })
   syncCollector()
   ok(res, device)
@@ -185,7 +190,7 @@ app.patch('/api/devices/:id', (req, res) => {
   if (!device) return fail(res, 404, '设备不存在')
   Object.assign(device, req.body, { id: device.id })
   touchDevice(device)
-  saveStore()
+  saveDevice(device)
   broadcast({ type: 'device', data: device })
   syncCollector()
   ok(res, device)
@@ -247,7 +252,7 @@ app.post('/api/tags', (req, res) => {
     deviceName: device?.name ?? body.deviceName ?? '',
     address: body.address,
     functionCode: body.functionCode,
-    dataType: body.dataType ?? 'float32',
+    dataType: normalizeDataType(body.dataType ?? 'float32'),
     byteOrder: body.byteOrder ?? 'ABCD',
     accessMode: body.accessMode ?? 'read',
     scale: body.scale ?? 1,
@@ -262,7 +267,7 @@ app.post('/api/tags', (req, res) => {
   if (owner) touchDevice(owner)
   getStore().tags.push(tag)
   refreshTagCounts()
-  saveStore()
+  saveTag(tag)
   const log = addLog({ level: 'info', source: 'Tag', message: `添加点位 [${tag.name}]`, tagId: tag.id, deviceId: tag.deviceId })
   broadcast({ type: 'log', data: log })
   broadcast({ type: 'tag', data: tag })
@@ -298,7 +303,7 @@ app.post('/api/tags/import', (req, res) => {
       deviceName: device.name,
       address: item.address,
       functionCode: item.functionCode,
-      dataType: item.dataType ?? 'int16',
+      dataType: normalizeDataType(item.dataType ?? 'int16'),
       byteOrder: item.byteOrder ?? 'AB',
       accessMode: item.accessMode ?? 'read',
       scale: item.scale ?? 1,
@@ -325,9 +330,12 @@ app.put('/api/tags/:id', (req, res) => {
   const tag = getStore().tags.find((item) => item.id === req.params.id)
   if (!tag) return fail(res, 404, '点位不存在')
   Object.assign(tag, req.body, { id: tag.id })
+  if (req.body && (req.body as Partial<Tag>).dataType !== undefined) {
+    tag.dataType = normalizeDataType(tag.dataType)
+  }
   const device = getStore().devices.find((item) => item.id === tag.deviceId)
   if (device) tag.deviceName = device.name
-  saveStore()
+  saveTag(tag)
   broadcast({ type: 'tag', data: tag })
   syncCollector()
   ok(res, tag)
@@ -337,7 +345,10 @@ app.patch('/api/tags/:id', (req, res) => {
   const tag = getStore().tags.find((item) => item.id === req.params.id)
   if (!tag) return fail(res, 404, '点位不存在')
   Object.assign(tag, req.body, { id: tag.id })
-  saveStore()
+  if (req.body && (req.body as Partial<Tag>).dataType !== undefined) {
+    tag.dataType = normalizeDataType(tag.dataType)
+  }
+  saveTag(tag)
   broadcast({ type: 'tag', data: tag })
   syncCollector()
   ok(res, tag)
@@ -360,7 +371,7 @@ app.delete('/api/tags/:id', (req, res) => {
   if (index < 0) return fail(res, 404, '点位不存在')
   const [tag] = store.tags.splice(index, 1)
   refreshTagCounts()
-  saveStore()
+  deleteTag(tag.id)
   const log = addLog({ level: 'info', source: 'Tag', message: `删除点位 [${tag.name}]`, tagId: tag.id })
   broadcast({ type: 'log', data: log })
   ok(res, { ok: true })
@@ -411,7 +422,7 @@ app.post('/api/push', (req, res) => {
     lastActiveAt: nowText(),
   }
   getStore().pushChannels.push(channel)
-  saveStore()
+  savePush(channel)
   broadcast({ type: 'push', data: channel })
   syncPusher()
   ok(res, channel)
@@ -423,7 +434,7 @@ app.put('/api/push/:id', (req, res) => {
   Object.assign(channel, req.body, { id: channel.id })
   channel.updatedAt = nowText()
   channel.lastActiveAt = nowText()
-  saveStore()
+  savePush(channel)
   broadcast({ type: 'push', data: channel })
   syncPusher()
   ok(res, channel)
@@ -435,7 +446,7 @@ app.patch('/api/push/:id', (req, res) => {
   Object.assign(channel, req.body, { id: channel.id })
   channel.updatedAt = nowText()
   channel.lastActiveAt = nowText()
-  saveStore()
+  savePush(channel)
   broadcast({ type: 'push', data: channel })
   syncPusher()
   ok(res, channel)

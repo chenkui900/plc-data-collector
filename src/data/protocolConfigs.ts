@@ -404,8 +404,52 @@ export const protocolConfigs: ProtocolConfig[] = [
   },
 ]
 
+/**
+ * 数据类型别名归一化：兼容 PLC 通用写法（BOOL / REAL / INT ...）、
+ * 中英文名称与历史数据里可能出现的简写，统一映射到内部规范类型。
+ */
+const dataTypeAliases: Record<string, string> = {
+  // 布尔
+  bool: 'bool', boolean: 'bool', bit: 'bool', coil: 'bool',
+  布尔: 'bool', 布尔型: 'bool', 位: 'bool', 开关量: 'bool', 开关: 'bool',
+  // 8 位
+  sint: 'int8', int8: 'int8',
+  usint: 'uint8', uint8: 'uint8',
+  // 16 位
+  int: 'int16', integer: 'int16', short: 'int16', int16: 'int16',
+  整数: 'int16', 整型: 'int16', 短整型: 'int16',
+  uint: 'uint16', ushort: 'uint16', uint16: 'uint16', word: 'word',
+  无符号整数: 'uint16', 字: 'uint16',
+  // 32 位
+  dint: 'int32', int32: 'int32', long: 'int32',
+  长整型: 'int32', 双整型: 'int32',
+  udint: 'uint32', uint32: 'uint32', dword: 'dword',
+  无符号长整型: 'uint32', 双字: 'uint32',
+  // 64 位
+  lint: 'int64', int64: 'int64',
+  ulint: 'uint64', uint64: 'uint64',
+  // 浮点
+  real: 'float32', float: 'float32', float32: 'float32', single: 'float32',
+  实数: 'float32', 浮点: 'float32', 浮点数: 'float32', 单精度: 'float32',
+  lreal: 'float64', double: 'float64', float64: 'float64',
+  双精度: 'float64',
+  // 字符串
+  string: 'string', str: 'string', 字符串: 'string',
+  short_string: 'short_string', shortstring: 'short_string', 短字符串: 'short_string',
+  // 字节
+  byte: 'byte', 字节: 'byte',
+}
+
+/** 把 BOOL/REAL/INT 等写法归一化到内部数据类型，无法识别时原样返回 */
+export function normalizeDataType(input?: string): string {
+  const raw = String(input ?? '').trim()
+  if (!raw) return 'int16'
+  const key = raw.toLowerCase().replace(/[\s_-]/g, '')
+  return dataTypeAliases[key] ?? dataTypeAliases[raw] ?? raw
+}
+
 export const dataTypeLabels: Record<string, string> = {
-  bool: '布尔',
+  bool: '布尔 (BOOL)',
   // 8 位
   int8: '8位有符号整数 (SINT)',
   uint8: '8位无符号整数 (USINT)',
@@ -441,7 +485,7 @@ export const byteOrderLabels: Record<string, string> = {
 
 export const combinedDataTypes = [
   // 布尔
-  { value: 'bool:AB', label: '布尔', dataType: 'bool', byteOrder: 'AB' },
+  { value: 'bool:AB', label: '布尔 (BOOL)', dataType: 'bool', byteOrder: 'AB' },
 
   // 8 位（ControlLogix SINT / USINT）
   { value: 'int8:AB',   label: '8位有符号整数 (SINT)',   dataType: 'int8',   byteOrder: 'AB' },
@@ -483,17 +527,23 @@ export const combinedDataTypes = [
 ] as const
 
 export function toCombinedValue(dataType?: string, byteOrder?: string) {
-  const exact = combinedDataTypes.find((item) => item.dataType === dataType && item.byteOrder === byteOrder)
+  const type = normalizeDataType(dataType)
+  const exact = combinedDataTypes.find((item) => item.dataType === type && item.byteOrder === byteOrder)
   if (exact) return exact.value
-  const byType = combinedDataTypes.find((item) => item.dataType === dataType)
+  const byType = combinedDataTypes.find((item) => item.dataType === type)
   return byType?.value ?? 'int16:AB'
 }
 
 export function parseCombinedValue(value?: string) {
   const found = combinedDataTypes.find((item) => item.value === value)
   if (found) return { dataType: found.dataType, byteOrder: found.byteOrder, label: found.label }
-  const [dataType, byteOrder] = String(value || 'int16:AB').split(':')
-  return { dataType: dataType || 'int16', byteOrder: byteOrder || 'AB', label: dataTypeLabels[dataType || 'int16'] ?? value }
+  const [rawType, byteOrder] = String(value || 'int16:AB').split(':')
+  const dataType = normalizeDataType(rawType || 'int16')
+  const order = byteOrder || 'AB'
+  const combo =
+    combinedDataTypes.find((item) => item.dataType === dataType && item.byteOrder === order) ??
+    combinedDataTypes.find((item) => item.dataType === dataType)
+  return { dataType, byteOrder: order, label: combo?.label ?? dataTypeLabels[dataType] ?? String(value) }
 }
 
 export function combinedDataTypeLabel(dataType?: string, byteOrder?: string) {

@@ -307,7 +307,7 @@ export default function Dashboard() {
                       <Tag color={levelColors[log.level]} style={{ margin: 0, fontSize: 12, lineHeight: '18px' }}>
                         {log.level.toUpperCase()}
                       </Tag>
-                      <Text type="secondary" style={{ fontSize: 13 }}>{(log.time ?? '').split(' ')[1] ?? ''}</Text>
+                      <Text type="secondary" style={{ fontSize: 13 }}>{(log.timestamp ?? '').split(' ')[1] ?? ''}</Text>
                       <Tag style={{ margin: 0, fontSize: 12 }}>{log.source}</Tag>
                     </div>
                     <div className="log-item-msg">{log.message}</div>

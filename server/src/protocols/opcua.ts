@@ -42,15 +42,32 @@ export class OpcUaDriver extends BaseDriver {
       throw new Error('未安装 node-opcua，请执行 npm install node-opcua 后重试')
     }
     this.module = opcua
-    const client = opcua.OPCUAClient.create({
-      endpointMustExist: false,
-      connectionStrategy: { maxRetry: 0, initialDelay: 500, maxDelay: 2000 },
-      requestedSessionTimeout: Math.max(5000, this.timeoutMs),
-    })
-    await client.connect(this.endpointUrl)
-    const session = await client.createSession()
-    this.client = client
-    this.session = session
+    // 依次尝试安全组合：Sign/Basic256（KepServer 默认端点）→ None/None（无安全服务器）
+    const combos: Array<{ securityMode: number; securityPolicy: string }> = [
+      { securityMode: opcua.MessageSecurityMode.Sign, securityPolicy: opcua.SecurityPolicy.Basic256 },
+      { securityMode: opcua.MessageSecurityMode.None, securityPolicy: opcua.SecurityPolicy.None },
+    ]
+    let lastErr: unknown = null
+    for (const sec of combos) {
+      const client = opcua.OPCUAClient.create({
+        endpointMustExist: false,
+        connectionStrategy: { maxRetry: 0, initialDelay: 500, maxDelay: 2000 },
+        requestedSessionTimeout: Math.max(5000, this.timeoutMs),
+        securityMode: sec.securityMode,
+        securityPolicy: sec.securityPolicy as never,
+      })
+      try {
+        await client.connect(this.endpointUrl)
+        const session = await client.createSession()
+        this.client = client
+        this.session = session
+        return
+      } catch (err) {
+        lastErr = err
+        await client.disconnect().catch(() => {})
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('OPC UA 连接失败')
   }
 
   private variant(tag: Tag, value: string | number | boolean, opcua: OpcUaModule) {
@@ -101,6 +118,52 @@ export class OpcUaDriver extends BaseDriver {
     if (typeof raw === 'number') return applyScale(raw, tag.scale, tag.offset)
     if (typeof raw === 'boolean') return raw
     return raw === null || raw === undefined ? '' : String(raw)
+  }
+
+  // 批量读取：按 500 个一组批量请求，返回与 tags 顺序一致的值数组（连接级错误抛出，由调用方整体降级）
+  async readTags(tags: Tag[]): Promise<Array<string | number | boolean>> {
+    await this.connect()
+    const session = this.session
+    const opcua = this.module
+    if (!session || !opcua) throw new Error('OPC UA 未连接')
+    const convert = (raw: unknown, tag: Tag): string | number | boolean => {
+      if (typeof raw === 'bigint') return Number(raw)
+      if (typeof raw === 'number') return applyScale(raw, tag.scale, tag.offset)
+      if (typeof raw === 'boolean') return raw
+      return raw === null || raw === undefined ? '' : String(raw)
+    }
+    const out: Array<string | number | boolean> = []
+    const CHUNK = 500
+    for (let i = 0; i < tags.length; i += CHUNK) {
+      const chunk = tags.slice(i, i + CHUNK)
+      const nodes = chunk.map((t) => ({ nodeId: t.address, attributeId: opcua.AttributeIds.Value }))
+      const values = (await session.read(nodes)) as Array<{ value?: { value?: unknown } }>
+      values.forEach((dv, idx) => out.push(convert(dv?.value?.value, chunk[idx])))
+    }
+    return out
+  }
+
+  // 批量读取：按 500 个一组批量请求，返回与 tags 顺序一致的值数组（任一节点地址无效会抛错，由调用方整体降级）
+  async readTags(tags: Tag[]): Promise<Array<string | number | boolean>> {
+    await this.connect()
+    const session = this.session
+    const opcua = this.module
+    if (!session || !opcua) throw new Error('OPC UA 未连接')
+    const convert = (raw: unknown, tag: Tag): string | number | boolean => {
+      if (typeof raw === 'bigint') return Number(raw)
+      if (typeof raw === 'number') return applyScale(raw, tag.scale, tag.offset)
+      if (typeof raw === 'boolean') return raw
+      return raw === null || raw === undefined ? '' : String(raw)
+    }
+    const out: Array<string | number | boolean> = []
+    const CHUNK = 500
+    for (let i = 0; i < tags.length; i += CHUNK) {
+      const chunk = tags.slice(i, i + CHUNK)
+      const nodes = chunk.map((t) => ({ nodeId: t.address, attributeId: opcua.AttributeIds.Value }))
+      const values = (await session.read(nodes)) as Array<{ value?: { value?: unknown } }>
+      values.forEach((dv, idx) => out.push(convert(dv?.value?.value, chunk[idx])))
+    }
+    return out
   }
 
   async writeTag(tag: Tag, value: string | number | boolean) {
